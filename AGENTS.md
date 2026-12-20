@@ -29,7 +29,7 @@ Al generar especificaciones (`/spec`) o implementar módulos (`/spec-impl`) a pa
 
 5. **Flujo de Trabajo Spec-Driven (`Klerith/fernando-skills`):**
    - **Fase `/spec`:** Describe el problema (no la solución), haz preguntas aclaratorias antes de escribir nada, refina en 2–3 iteraciones y guarda en `specs/NN-slug.md` con estado `Draft`. **Solo el humano cambia el estado a `Approved`.**
-   - **Fase `/spec-impl`:** Valida que la spec esté en `Approved` antes de escribir código. Implementa **paso a paso con pausas** (30–50 líneas por paso) para que el humano revise el diff en cada iteración. Si algo cambia a mitad de camino, se detiene la implementación, se actualiza primero la spec y luego se continúa.
+   - **Fase `/spec-impl`:** Valida que la spec esté en `Approved` antes de escribir código. Aplica obligatoriamente las reglas de `ARCHITECTURE.md` y la guía correspondiente en `standards/<stack>.md`. Implementa **paso a paso con pausas** (30–50 líneas por paso) para que el humano revise el diff en cada iteración. Si algo cambia a mitad de camino, se detiene la implementación, se actualiza primero la spec y luego se continúa.
 
 ---
 
@@ -38,7 +38,14 @@ Al generar especificaciones (`/spec`) o implementar módulos (`/spec-impl`) a pa
 ```text
 core/
 ├── AGENTS.md                        # Este archivo (instrucciones maestras para Antigravity)
+├── ARCHITECTURE.md                  # Arquitectura base, Clean Code, SOLID, API y nomenclaturas
 ├── .antigravity/skills/             # Skills instaladas de Klerith/fernando-skills
+├── standards/                       # Guías concretas por tecnología/stack
+│   ├── spring-boot.md               # Java 21+ / Spring Boot (ref. authentication-backend)
+│   ├── flutter.md                   # Flutter / Dart (ref. ue_tv)
+│   ├── kotlin-android.md            # Kotlin / Android Nativo (offline-first)
+│   ├── databases.md                 # SQL Server, PostgreSQL y SQLite
+│   └── secondary-stacks.md          # React / Next.js y .NET (C#)
 ├── specs/                           # Blueprints numerados secuencialmente
 │   ├── 01-core-identity-auth.md     # RBAC, turnos, JWT/OAuth2, auditoría inmutable, Ley N.º 29733
 │   ├── 02-core-capture.md           # Extractor universal de identidad (MRZ TD1/TD3 + PDF417 + QR)

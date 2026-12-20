@@ -21,7 +21,7 @@ Consulta [AGENTS.md](./AGENTS.md) para las reglas de diseño y el flujo Spec-Dri
 | ID | Módulo | Archivo | Estado |
 | :--- | :--- | :--- | :--- |
 | `01` | `core-identity-auth` | `specs/01-core-identity-auth.md` | Draft |
-| `02` | `core-capture` | `specs/02-core-capture.md` | Pendiente |
+| `02` | `core-capture` | `specs/02-core-capture.md` | Draft |
 | `03` | `core-offline-sync` | `specs/03-core-offline-sync.md` | Pendiente |
 | `04` | `core-database` | `specs/04-core-database.md` | Pendiente |
 | `05` | `core-docs-hardware` | `specs/05-core-docs-hardware.md` | Pendiente |

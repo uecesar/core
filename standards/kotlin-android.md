@@ -11,7 +11,7 @@ com.uecesar.<app>/
 ├── core/
 │   ├── di/                  # Inyección de dependencias (Hilt / Koin)
 │   ├── network/             # Cliente HTTP (Retrofit/Ktor), interceptores JWT
-│   └── security/            # Keystore, EncryptedSharedPreferences, BiometricPrompt
+│   └── security/            # Android Keystore + Jetpack DataStore cifrado, BiometricPrompt
 ├── domain/
 │   ├── model/               # data class inmutables y sealed class de errores
 │   ├── repository/          # Interfaces (Puertos)
@@ -34,7 +34,7 @@ com.uecesar.<app>/
 - **Manejo explícito de errores:** Usar `sealed interface` / `Result` tipado para errores de dominio (nunca tragar excepciones silenciosamente).
 - **Inmutabilidad por defecto:** Preferir `val` y `data class` inmutables; copiar estado con `.copy(...)`.
 - **Seguridad nativa:**
-  - Guardar tokens en Android Keystore / almacenamiento cifrado.
+  - Guardar tokens con **Jetpack DataStore** (`preferencesDataStore` o `dataStore` con `Serializer` cifrado respaldado por **Android Keystore** / Tink). Evitar `EncryptedSharedPreferences` (deprecado en AndroidX Security).
   - Usar `BiometricPrompt` para desbloqueo local (`LocalBiometricAuth`).
 - **Offline-first y Hardware:**
   - Persistir siempre primero en Room/SQLite local antes de intentar red.

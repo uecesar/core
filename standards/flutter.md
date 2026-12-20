@@ -36,7 +36,7 @@ lib/
 - **Atomización estricta:** ~100 líneas objetivo por archivo de widget y **≤ 30 líneas por método**.
 - **Desacoplamiento de `domain/`:** Ninguna entidad o repositorio en `domain/` puede importar `package:flutter/...`, `dio`, ni constantes de presentación.
 - **Gestión de estado con Riverpod (`Notifier` / `AsyncNotifier`):**
-  - Usar `ref.watch` dentro de `build()` para reactividad y `ref.read` únicamente en acciones/mutaciones.
+  - Usar `ref.watch` dentro de `build()` (o `ref.watch(provider.select(...))` para escuchar solo un campo específico sin sobre-reconstruir) y reservar `ref.read(provider.notifier)` únicamente para eventos/mutaciones.
   - Evitar `setState` para lógica de negocio o carga de datos; reservar `setState` / `ValueListenableBuilder` solo para estado estrictamente efímero de UI (ej. arrastrar un slider, foco local de un widget).
 - **Navegación tipada con `GoRouter`:**
   - Usar `StatefulShellRoute.indexedStack` para destinos principales que deban preservar estado y scroll.

@@ -6,7 +6,7 @@
 
 ## 1. Empaquetado y Reutilización
 
-- Los módulos del core para backend Java se empaquetan como **Spring Boot Starters** reutilizables (ej. `com.uecesar:auth-spring-boot-starter:1.x.x`) con `AutoConfiguration` registrada en `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
+- Los módulos del core para backend Java se empaquetan como **Spring Boot Starters** reutilizables (ej. `com.uecesar:auth-spring-boot-starter:1.x.x`) con clases anotadas con `@AutoConfiguration` (acompañadas de `@ConditionalOnClass` y `@ConditionalOnMissingBean` para permitir sobrescritura limpia) y registradas en `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
 - Soportar publicación en Maven Local (`publishToMavenLocal`) y empaquetado portable ZIP (`packageRepoZip`) para proyectos sin acceso a registro remoto.
 
 ## 2. Estructura de Paquetes

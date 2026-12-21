@@ -3,13 +3,13 @@
 > **Status:** Draft
 > **Depends on:** Ninguna
 > **Date:** 2026-12-20
-> **Objective:** Proveer primitivas espaciales agnósticas de costo operativo \$0 (puntos, polilíneas, *bounding box* + Haversine), secuencias direccionales estrictas compatibles con GTFS (`stop_sequence` ida/vuelta) y búsqueda híbrida local (`FTS5`) con respaldo externo opcional (`Photon` / geocoder nativo).
+> **Objective:** Proveer primitivas espaciales agnósticas de costo operativo \$0 (puntos, *bounding box* + Haversine, polilíneas), secuencias direccionales estrictas compatibles con GTFS (`stop_sequence` ida/vuelta) y búsqueda híbrida local-primero con respaldo de geocoder externo opcional.
 
 ---
 
 ## 1. Objetivo
 
-Definir el contrato lógico, el modelo de datos canónico (`GeoPoint`, `GeoBounds`, `GeoPolyline`, `GeoStop`, `GeoRoute`, `GeoSearchResult`), los puertos desacoplados y los algoritmos deterministas para operar coordenadas geográficas, calcular distancias y búsquedas por radio (*bounding box* + Haversine), validar secuencias direccionales estrictas compatibles con GTFS (`direction_id` y `stop_sequence`) y ejecutar búsqueda híbrida local-primero (`FTS5`) con *fallback* externo opcional sin depender de APIs cloud de cobro por petición.
+Definir el contrato lógico, el modelo de datos canónico (`GeoPoint`, `GeoBounds`, `GeoPolyline`, `NearestPointResult`, `GeoStop`, `GeoRoute`, `GeoSearchResult`), los puertos desacoplados y los algoritmos deterministas para operar coordenadas geográficas, calcular distancias, búsquedas por radio (*bounding box* + Haversine) y proyecciones sobre polilíneas, validar secuencias direccionales estrictas compatibles con GTFS (`direction_id` y `stop_sequence`) y ejecutar búsqueda híbrida local-primero con *fallback* externo opcional sin depender de APIs cloud de cobro por petición.
 
 ---
 
@@ -18,24 +18,24 @@ Definir el contrato lógico, el modelo de datos canónico (`GeoPoint`, `GeoBound
 ### En alcance (`In`)
 
 - **Primitivas espaciales base:**
-  - Validación de coordenadas WGS84 (`latitude` en `[-90, 90]`, `longitude` en `[-180, 180]`).
+  - Validación de coordenadas WGS84 (`latitude` en `[-90, 90]`, `longitude` en `[-180, 180]`) y rectángulos delimitadores (`GeoBounds`).
   - Cálculo exacto de distancia superficial (`Haversine`, en metros) y *bounding box* rápido para prefiltrado espacial.
-  - Representación de polilíneas ordenadas y cálculo de longitud total o punto más cercano.
+  - Representación de polilíneas ordenadas (`GeoPolyline`), cálculo de longitud total y proyección al punto más cercano sobre sus segmentos (`NearestPointResult`).
 - **Secuencias direccionales compatibles con GTFS:**
   - Paradas (`GeoStop`) y rutas (`GeoRoute`) con `direction_id` (`0` = ida / `OUTBOUND`, `1` = vuelta / `INBOUND`) y `stop_sequence` estrictamente creciente.
   - Validación determinista de integridad de secuencia (sin duplicados ni saltos negativos).
 - **Búsqueda híbrida de lugares (`GeoSearchService`):**
-  - Estrategia **local-primero** contra el índice local (`FTS5` o equivalente).
-  - *Fallback* opcional a geocoder externo gratuito/auto-hospedable (`Photon`) o geocoder nativo del sistema operativo cuando el índice local no alcanza el mínimo de resultados y hay conectividad.
+  - Estrategia **local-primero** contra el índice local de texto completo (offline, costo \$0).
+  - *Fallback* opcional a geocoder externo gratuito/auto-hospedable o geocoder nativo del sistema operativo cuando el índice local no alcanza el mínimo de resultados y hay conectividad.
 - **Costo operativo \$0:**
   - Prohibición de acoplar el core a SDKs o APIs cloud con facturación por petición para mapas base o búsquedas básicas.
 
 ### Fuera de alcance (`Out of Scope`)
 
 - Cálculo de tráfico en tiempo real, enrutamiento giro a giro (*turn-by-turn*) o matrices de tiempo dependientes de APIs comerciales.
-- Geocercas complejas con polígonos multiparte o análisis topológico avanzado (`ST_Difference`, `ST_Union`).
+- Geocercas complejas con polígonos multiparte o análisis topológico avanzado.
 - Componentes de interfaz visual de mapas, pines personalizados, gestos o pantallas de navegación.
-- Descarga automática o actualización en segundo plano de archivos regionales `PMTiles` / `MBTiles` (se consume como fuente local vía configuración).
+- Descarga automática o actualización en segundo plano de paquetes regionales de mapas offline (se consumen como fuente local vía configuración).
 - Lógica propia de un rubro específico (flotas, entregas, catastros, turismo, etc.).
 - Scripts DDL específicos de motor (`04-core-database`).
 
@@ -49,7 +49,7 @@ Definir el contrato lógico, el modelo de datos canónico (`GeoPoint`, `GeoBound
 
 ```text
 enum RouteDirection    = OUTBOUND | INBOUND         // Compatible GTFS: 0 | 1
-enum GeoSearchSource   = LOCAL_FTS | PHOTON | NATIVE_GEOCODER
+enum GeoSearchSource   = LOCAL_INDEX | EXTERNAL_GEOCODER | NATIVE_GEOCODER
 enum GeoErrorCode      = INVALID_COORDINATE |
                          INVALID_RADIUS |
                          INVALID_BOUNDS |
@@ -70,15 +70,21 @@ dto GeoPoint {
 }
 
 dto GeoBounds {
-  min_lat:               decimal         // Sur
-  min_lon:               decimal         // Oeste
+  min_lat:               decimal         // Sur (debe cumplir min_lat <= max_lat)
+  min_lon:               decimal         // Oeste (debe cumplir min_lon <= max_lon)
   max_lat:               decimal         // Norte
   max_lon:               decimal         // Este
 }
 
 dto GeoPolyline {
   id:                    string
-  points:                list<GeoPoint>  // Mínimo 2 puntos para trazado válido
+  points:                list<GeoPoint>  // Mínimo 2 puntos válidos para trazado
+}
+
+dto NearestPointResult {
+  point:                 GeoPoint        // Punto proyectado sobre el segmento más cercano
+  distance_meters:       decimal         // Distancia Haversine desde el punto consultado
+  segment_index:         int32           // Índice base 0 del segmento (points[i] -> points[i+1])
 }
 
 entity GeoStop {
@@ -121,10 +127,11 @@ dto GeoSearchQuery {
 dto GeoSearchResult {
   place_id:              string
   name:                  string
+  normalized_name:       string          // Minúsculas sin diacríticos para deduplicación determinista
   subtitle:              string?         // Distrito / ciudad / región
   location:              GeoPoint
   source:                GeoSearchSource
-  score:                 decimal         // Normalizado: mayor = mejor coincidencia
+  score:                 decimal         // Normalizado en [0.0, 1.0]: mayor = mejor coincidencia
   distance_meters:       decimal?        // Calculado si center_bias != null
 }
 ```
@@ -140,12 +147,12 @@ port GeoSpatialIndexPort {
 }
 
 port LocalGeoSearchPort {
-  // Implementado típicamente con SQLite FTS5 (offline, costo $0).
+  // Índice local de texto completo (offline, costo $0).
   search_local(query: GeoSearchQuery):                              list<GeoSearchResult>
 }
 
 port ExternalGeocoderPort {
-  // Implementado por Photon (auto-hospedado/público OSM) o Geocoder nativo del SO.
+  // Respaldo externo gratuito/auto-hospedable o geocoder nativo del sistema operativo.
   is_available():                                                   boolean
   search_external(query: GeoSearchQuery):                           Result<list<GeoSearchResult>, GeoErrorCode>
 }
@@ -155,11 +162,12 @@ port ExternalGeocoderPort {
 
 ## 4. Reglas de Negocio, Algoritmos Deterministas y Notas de Plataforma
 
-### 4.1 Validación WGS84 y Distancia `Haversine`
+### 4.1 Validación WGS84, `GeoBounds` y Distancia `Haversine`
 
 1. Validar `GeoPoint`: `-90.0 <= latitude <= 90.0` y `-180.0 <= longitude <= 180.0` (`INVALID_COORDINATE`).
-2. Radio terrestre medio `R = 6371000.0` metros.
-3. Fórmula Haversine entre `p1` y `p2` (en radianes):
+2. Validar `GeoBounds`: ambos extremos `(min_lat, min_lon)` y `(max_lat, max_lon)` deben ser coordenadas válidas y cumplir `min_lat <= max_lat` y `min_lon <= max_lon`; si no, devolver `INVALID_BOUNDS`.
+3. Radio terrestre medio `R = 6371000.0` metros.
+4. Fórmula Haversine entre `p1` y `p2` (en radianes):
    - `dLat = rad(p2.lat - p1.lat)`, `dLon = rad(p2.lon - p1.lon)`
    - `a = sin²(dLat / 2) + cos(rad(p1.lat)) * cos(rad(p2.lat)) * sin²(dLon / 2)`
    - `c = 2 * atan2(sqrt(a), sqrt(1 - a))`
@@ -175,7 +183,23 @@ port ExternalGeocoderPort {
    - `bounds = (center.lat - delta_lat, center.lon - delta_lon, center.lat + delta_lat, center.lon + delta_lon)` (recortando latitud a `[-90, 90]` y longitud a `[-180, 180]`).
 3. **Paso 2 — Filtro exacto:** consultar `find_stops_in_bounds(bounds, limit_expanded)`, calcular distancia `Haversine` real para cada candidato, descartar los que superen `radius_meters`, ordenar por distancia ascendente y recortar a `limit`.
 
-### 4.3 Validación de Secuencias Direccionales (`GTFS` Ida/Vuelta)
+### 4.3 Operaciones sobre `GeoPolyline` (Longitud y Punto Más Cercano)
+
+1. Validar que `polyline.points` tenga al menos 2 puntos y todos sean coordenadas WGS84 válidas; en caso contrario devolver `EMPTY_POLYLINE` o `INVALID_COORDINATE`.
+2. **Longitud total (`polyline_length_meters`):**
+   - Sumar `haversine_meters(points[i], points[i + 1])` para todo `i` desde `0` hasta `points.size - 2`.
+3. **Punto más cercano sobre la polilínea (`nearest_point_on_polyline(target, polyline)`):**
+   - Validar `target` como `GeoPoint`.
+   - Calcular factor de escala longitudinal `scale_lon = max(abs(cos(rad(target.lat))), 0.0001)`.
+   - Para cada segmento `(A = points[i], B = points[i + 1])`:
+     - Proyectar en plano local equirectangular: `ax = (A.lon - target.lon) * scale_lon`, `ay = A.lat - target.lat`, `bx = (B.lon - target.lon) * scale_lon`, `by = B.lat - target.lat`.
+     - Vector del segmento `dx = bx - ax`, `dy = by - ay`, `len_sq = dx * dx + dy * dy`.
+     - Si `len_sq == 0`, tomar `t = 0.0`; si no, `t = clamp(-(ax * dx + ay * dy) / len_sq, 0.0, 1.0)`.
+     - Punto proyectado: `proj = GeoPoint(A.lat + t * (B.lat - A.lat), A.lon + t * (B.lon - A.lon))`.
+     - Calcular `dist = haversine_meters(target, proj)`.
+   - Devolver el `NearestPointResult` con menor `distance_meters` (en caso de empate exacto, conservar el menor `segment_index`).
+
+### 4.4 Validación de Secuencias Direccionales (`GTFS` Ida/Vuelta)
 
 1. Cada `GeoRoute` pertenece a una única combinación `(route_id, direction)` (`OUTBOUND = 0` o `INBOUND = 1`).
 2. En `ordered_stops`:
@@ -184,31 +208,32 @@ port ExternalGeocoderPort {
    - Ordenar siempre por `stop_sequence` ascendente antes de persistir o exponer la secuencia.
 3. Si `polyline` está presente, exigir al menos 2 puntos válidos (`EMPTY_POLYLINE`).
 
-### 4.4 Búsqueda Híbrida Local-Primero (`GeoSearchService`)
+### 4.5 Búsqueda Híbrida Local-Primero (`GeoSearchService`)
 
 1. Limpiar espacios externos de `query.text`; si queda vacío, devolver `SEARCH_QUERY_EMPTY`.
-2. Normalizar `limit` al rango `[1, 50]`.
-3. Ejecutar siempre primero `LocalGeoSearchPort.search_local(query)` (sin red, latencia mínima, costo \$0).
-4. Si `local_results.size >= query.min_local_results` **o** `query.allow_external == false` **o** `ExternalGeocoderPort.is_available() == false`:
+2. Si `query.bounds != null`, validarlo según sección 4.1 (`INVALID_BOUNDS`).
+3. Normalizar `limit` al rango `[1, 50]`.
+4. Ejecutar siempre primero `LocalGeoSearchPort.search_local(query)` (sin red, latencia mínima, costo \$0).
+5. Si `local_results.size >= query.min_local_results` **o** `query.allow_external == false` **o** `ExternalGeocoderPort.is_available() == false`:
    - Devolver resultados locales directamente.
-5. En caso contrario, invocar `ExternalGeocoderPort.search_external(query)`:
+6. En caso contrario, invocar `ExternalGeocoderPort.search_external(query)`:
    - Si falla el *fallback* externo, devolver los resultados locales existentes (degradación elegante, nunca pantalla vacía por falta de red).
-   - Fusionar deduplicando por cercanía (`< 25 m`) y similitud de nombre normalizado, priorizando `LOCAL_FTS`.
-6. Si `center_bias != null`, calcular `distance_meters` con Haversine para cada resultado.
+   - **Deduplicación determinista:** dos resultados se consideran duplicados si su distancia Haversine es `< 25 m` **y** sus `normalized_name` son iguales o uno contiene al otro; al fusionar, priorizar `LOCAL_INDEX` (y si comparten fuente, el de mayor `score`).
+7. Asegurar `score` en `[0.0, 1.0]` y, si `center_bias != null`, calcular `distance_meters` con Haversine para cada resultado.
 
-### 4.5 Notas de Plataforma (Revisadas con Context7 MCP)
+### 4.6 Notas de Plataforma (Revisadas con Context7 MCP)
 
 > **Nota:** Las siguientes decisiones técnicas fueron verificadas contra la documentación oficial vigente mediante Context7 MCP (`sqlite.org/fts5`, `docs.protomaps.com/pmtiles` y `komoot/photon`).
 
-- **SQLite `FTS5` (Búsqueda local offline costo \$0):**
+- **SQLite `FTS5` (Implementación de `LocalGeoSearchPort` -> `LOCAL_INDEX`, costo \$0):**
   - Configurar `tokenize = "unicode61 remove_diacritics 1"` para que búsquedas en español sin tildes coincidan con nombres acentuados (solo usar `remove_diacritics 0` si se requiere distinción exacta de diacríticos).
-  - **Ordenamiento `bm25()`:** valores numéricos **más bajos** indican mejor coincidencia (`ORDER BY bm25(ft) ASC`). Invertir o normalizar al mapear hacia `GeoSearchResult.score`.
+  - **Ordenamiento `bm25()`:** valores numéricos **más bajos** indican mejor coincidencia (`ORDER BY bm25(ft) ASC`). Invertir o normalizar al rango `[0.0, 1.0]` al mapear hacia `GeoSearchResult.score`.
   - **Trampa de prefijos:** para autocompletado, colocar el asterisco `*` **fuera** de comillas dobles (`MATCH 'parada*'`, **no** `MATCH '"parada*"'`), ya que dentro de comillas se pasa literal al tokenizador.
 - **Mapas offline con `PMTiles` + `MapLibre GL` (Costo \$0):**
   - `PMTiles` empaqueta todo el mapa vectorial en un solo archivo servible offline desde almacenamiento local o desde un servidor estático económico.
   - En Web / WebView con MapLibre GL JS: registrar el protocolo una sola vez con `const protocol = new Protocol(); maplibregl.addProtocol("pmtiles", protocol.tile);` (y liberar con `removeProtocol` al desmontar).
   - Si el archivo `.pmtiles` se sirve por HTTP/CDN, el servidor debe soportar **HTTP Range Requests** y encabezados CORS preflight (`OPTIONS`) permitiendo el header `Range`.
-- **Geocoder externo `Photon` (`GET /api`):**
+- **Geocoder externo `Photon` (Implementación de `ExternalGeocoderPort` -> `EXTERNAL_GEOCODER`, `GET /api`):**
   - Parámetros verificados: `q` (obligatorio), `limit` (default `15`, máx. `50`), `lang`, `countrycode` (ISO 2 letras), `lat` y `lon` (**siempre en pareja**, omitir uno devuelve `400`), `zoom` (sesgo de proximidad; deshabilitado si `<= 4`).
   - Formato de **`bbox`**: `minLon,minLat,maxLon,maxLat` (**longitud antes que latitud**).
 - **Backend (PostgreSQL + PostGIS):**
@@ -220,14 +245,15 @@ port ExternalGeocoderPort {
 
 Cada paso ocupa entre 30 y 50 líneas y deja el módulo compilable y verificable:
 
-1. **Enumeraciones y modelos espaciales:** Crear `RouteDirection`, `GeoSearchSource`, `GeoErrorCode`, `GeoPoint`, `GeoBounds`, `GeoPolyline`, `GeoStop`, `GeoRouteStop`, `GeoRoute`, `GeoSearchQuery` y `GeoSearchResult`.
+1. **Enumeraciones y modelos espaciales:** Crear `RouteDirection`, `GeoSearchSource`, `GeoErrorCode`, `GeoPoint`, `GeoBounds`, `GeoPolyline`, `NearestPointResult`, `GeoStop`, `GeoRouteStop`, `GeoRoute`, `GeoSearchQuery` y `GeoSearchResult`.
 2. **Puertos del módulo:** Definir `GeoSpatialIndexPort`, `LocalGeoSearchPort` y `ExternalGeocoderPort`.
-3. **Utilidades matemáticas puras (`GeoMath`):** Implementar validación WGS84, cálculo `haversine_meters`, `bounding_box(center, radius_m)` con protección cerca de los polos y longitud de `GeoPolyline`.
-4. **Validador direccional (`RouteSequenceValidator`):** Validar `direction` (`OUTBOUND`/`INBOUND`), `stop_sequence >= 1`, unicidad por `(route_id, direction)` y ordenamiento ascendente.
-5. **Servicio de proximidad (`GeoRadiusSearchService`):** Combinar prefiltrado `bounding_box` + `find_stops_in_bounds` + filtro exacto `Haversine` + ordenamiento por distancia.
-6. **Servicio de búsqueda híbrida (`GeoSearchService`):** Ejecutar local-primero (`LOCAL_FTS`), activar *fallback* externo solo bajo el umbral `min_local_results`, deduplicar por distancia (`< 25 m`) y degradar elegantemente sin red.
-7. **Implementaciones en memoria (tests):** Crear `InMemoryGeoSpatialIndex`, `InMemoryLocalGeoSearch` y `FakeExternalGeocoder`.
-8. **Adaptadores de plataforma:** Implementar `SqliteFts5GeoSearch` (con `unicode61 remove_diacritics 1` y `bm25()`), `PhotonGeocoderAdapter` (`bbox=minLon,minLat,maxLon,maxLat`, `lat`+`lon` en pareja) y configuración `PMTiles`/`MapLibre GL`.
+3. **Utilidades matemáticas puras (`GeoMath`):** Implementar validación WGS84, validación `GeoBounds`, `haversine_meters` y `bounding_box(center, radius_m)` con protección cerca de los polos.
+4. **Operaciones de polilínea (`GeoPolylineMath`):** Implementar `polyline_length_meters` y `nearest_point_on_polyline` (proyección acotada sobre segmentos).
+5. **Validador direccional (`RouteSequenceValidator`):** Validar `direction` (`OUTBOUND`/`INBOUND`), `stop_sequence >= 1`, unicidad por `(route_id, direction)` y ordenamiento ascendente.
+6. **Servicio de proximidad (`GeoRadiusSearchService`):** Combinar prefiltrado `bounding_box` + `find_stops_in_bounds` + filtro exacto `Haversine` + ordenamiento por distancia.
+7. **Servicio de búsqueda híbrida (`GeoSearchService`):** Ejecutar local-primero (`LOCAL_INDEX`), activar *fallback* externo solo bajo el umbral `min_local_results`, deduplicar por distancia (`< 25 m`) + `normalized_name` y degradar elegantemente sin red.
+8. **Implementaciones en memoria (tests):** Crear `InMemoryGeoSpatialIndex`, `InMemoryLocalGeoSearch` y `FakeExternalGeocoder`.
+9. **Adaptadores de plataforma:** Implementar adaptador SQLite FTS5 (`unicode61 remove_diacritics 1`, `bm25()`), adaptador Photon (`bbox=minLon,minLat,maxLon,maxLat`, `lat`+`lon` en pareja) y configuración `PMTiles`/`MapLibre GL`.
 
 ---
 
@@ -235,21 +261,25 @@ Cada paso ocupa entre 30 y 50 líneas y deja el módulo compilable y verificable
 
 ### 6.1 Criterios de Aceptación (Checklist Booleano)
 
-- [ ] `GeoMath` rechaza latitudes fuera de `[-90, 90]` y longitudes fuera de `[-180, 180]` con `INVALID_COORDINATE`.
+- [ ] `GeoMath` rechaza latitudes fuera de `[-90, 90]` y longitudes fuera de `[-180, 180]` con `INVALID_COORDINATE`, y rechaza `GeoBounds` con `min_lat > max_lat` o `min_lon > max_lon` con `INVALID_BOUNDS`.
 - [ ] `haversine_meters` calcula la distancia con precisión consistente respecto a vectores conocidos de WGS84 y `bounding_box` recorta límites válidos sin dividir por cero cerca de los polos.
+- [ ] `polyline_length_meters` suma las distancias Haversine entre vértices consecutivos y rechaza polilíneas con menos de 2 puntos (`EMPTY_POLYLINE`).
+- [ ] `nearest_point_on_polyline` devuelve el punto proyectado sobre el segmento más cercano (`NearestPointResult`), su `distance_meters` real y su `segment_index`.
 - [ ] `GeoRadiusSearchService` prefiltra con `bounding_box`, filtra con `Haversine` exacto y devuelve resultados ordenados por distancia ascendente.
 - [ ] `RouteSequenceValidator` rechaza `stop_sequence < 1` (`INVALID_STOP_SEQUENCE`) y secuencias duplicadas en el mismo `(route_id, direction)` (`DUPLICATE_STOP_SEQUENCE`), manteniendo `OUTBOUND`/`INBOUND` separados.
-- [ ] `GeoSearchService` consulta siempre primero `LocalGeoSearchPort` y no llama al geocoder externo cuando se alcanza `min_local_results` o `allow_external == false`.
+- [ ] `GeoSearchService` consulta siempre primero `LocalGeoSearchPort` (`LOCAL_INDEX`) y no llama al geocoder externo cuando se alcanza `min_local_results` o `allow_external == false`.
 - [ ] Si `ExternalGeocoderPort` falla o no hay red, `GeoSearchService` devuelve los resultados locales sin lanzar error al consumidor.
+- [ ] Al fusionar resultados locales y externos, dos resultados a `< 25 m` con `normalized_name` igual o contenido se deduplican priorizando `LOCAL_INDEX`.
 - [ ] Ninguna operación básica de mapa o búsqueda exige una API cloud de cobro por petición (costo operativo \$0).
-- [ ] No existe ninguna referencia a términos de un rubro específico ni a librerías concretas dentro de las secciones 1–3 y 4.1–4.4.
+- [ ] No existe ninguna referencia a términos de un rubro específico ni a librerías concretas dentro de las secciones 1–3 y 4.1–4.5.
 
 ### 6.2 Decisiones Tomadas y Descartadas
 
+- **Sí:** Mantener `GeoSearchSource` agnóstico (`LOCAL_INDEX | EXTERNAL_GEOCODER | NATIVE_GEOCODER`) y mover `FTS5`, `Photon` y `PMTiles` exclusivamente a `4.6 Notas de Plataforma`. *Razón:* Cumple estrictamente la regla agnóstica de `AGENTS.md`.
+- **Sí:** Incluir longitud total y proyección al punto más cercano sobre segmentos en `GeoPolylineMath`. *Razón:* Cierra el alcance declarado en la sección 2 con un algoritmo determinista y rápido.
 - **Sí:** Prefiltrar con *bounding box* antes de aplicar `Haversine`. *Razón:* Reduce drásticamente el número de cálculos trigonométricos tanto en SQLite como en memoria.
 - **Sí:** Usar `direction_id` (`OUTBOUND`/`INBOUND`) + `stop_sequence` estrictamente creciente compatible con GTFS. *Razón:* Evita mezclar paradas de ida y vuelta en el mismo trazado direccional.
-- **Sí:** Adoptar `SQLite FTS5` + `PMTiles`/`MapLibre GL` + `Photon` opcional. *Razón:* Cumple la regla innegociable de costo operativo \$0 y funcionamiento offline-first; detalles verificados con Context7 MCP.
-- **Sí:** Documentar orden `bbox=minLon,minLat,maxLon,maxLat`, pareja `lat`/`lon` en Photon y orden `bm25()` ascendente en FTS5. *Razón:* Evita los tres errores más frecuentes verificados en la documentación oficial.
+- **Sí:** Adoptar `SQLite FTS5` + `PMTiles`/`MapLibre GL` + `Photon` opcional en plataforma. *Razón:* Cumple la regla innegociable de costo operativo \$0 y funcionamiento offline-first; detalles verificados con Context7 MCP.
 - **No:** Depender de APIs comerciales de cobro por petición para mapas base o autocompletado. *Razón:* Violaría la política de costo \$0 del core.
 - **No:** Usar operadores de prefijo `*` dentro de comillas dobles en consultas `FTS5`. *Razón:* Documentado en `sqlite.org/fts5`: el `*` se pasa literal al tokenizador y rompe el autocompletado.
 
@@ -258,9 +288,9 @@ Cada paso ocupa entre 30 y 50 líneas y deja el módulo compilable y verificable
 | Riesgo | Mitigación |
 | :--- | :--- |
 | Parámetro `bbox` invertido (`lat,lon` en vez de `lon,lat`) al llamar a Photon. | Encapsular serialización en `PhotonGeocoderAdapter` como `minLon,minLat,maxLon,maxLat` con test unitario. |
-| Resultados FTS5 ordenados al revés al asumir que `bm25()` mayor es mejor. | Ordenar por `bm25(ft) ASC` en SQL y normalizar el signo al mapear a `GeoSearchResult.score`. |
+| Resultados FTS5 ordenados al revés al asumir que `bm25()` mayor es mejor. | Ordenar por `bm25(ft) ASC` en SQL y normalizar al rango `[0.0, 1.0]` al mapear a `GeoSearchResult.score`. |
 | Degradación o fallo de `PMTiles` remoto sin soporte `Range`. | Documentar requisito de HTTP Range Requests + CORS `OPTIONS` para hosting remoto y preferir archivo local offline. |
-| División por cero en `bounding_box` cerca de los polos. | Acotar `cos_lat = max(abs(cos(rad(center.lat))), 0.0001)`. |
+| División por cero en `bounding_box` o proyección de polilínea cerca de los polos. | Acotar `cos_lat = max(abs(cos(rad(lat))), 0.0001)`. |
 
 ### 6.4 Qué **NO** está en esta spec (Refuerzo)
 

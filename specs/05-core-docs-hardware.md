@@ -37,8 +37,8 @@ Definir el contrato lógico, el modelo de datos canónico (`DocumentTemplate`, `
 - Almacenamiento persistente de certificados privados `.pfx`/`.p12`, HSM o gestión de proveedores de acreditación ante INDECOPI (solo se define el puerto `DigitalSignatureProvider`).
 - Pantallas visuales, canvas táctil concreto (`Composable`/`Widget`/`<canvas>`), selectores de impresora o vistas previas PDF en UI.
 - Lógica, formatos legales o plantillas específicas de un rubro de negocio.
-- Facturación electrónica (XML UBL, CDR, OSE/PSE; pertenecen a la futura spec `06-core-billing-payments`).
-- Exportación masiva tabular a `.xlsx`/`.csv`/`.pdf` con múltiples hojas (pertenece a la futura spec `08-core-reports`).
+- Facturación electrónica (XML UBL, CDR, OSE/PSE; pertenecen a `06-core-billing-payments`).
+- Exportación masiva tabular a `.xlsx`/`.csv`/`.pdf` con múltiples hojas (pertenece a `08-core-reports`).
 - Sincronización en red de documentos generados (`03-core-offline-sync`) o DDL de almacenamiento (`04-core-database`).
 
 ---
@@ -208,6 +208,10 @@ entity PrintJob {
 ### 3.3 Puertos (Interfaces desacopladas)
 
 ```text
+port TemplateRepository {
+  find_by_id(template_id: string):                                  DocumentTemplate?
+}
+
 port PdfRenderer {
   render(template: DocumentTemplate,
          variables: map<string, string>,
@@ -246,6 +250,7 @@ port ThermalPrinterPort {
 
 port PrintJobStore {
   enqueue(job: PrintJob):                                           void
+  find_by_id(job_id: uuid):                                         PrintJob?
   list_pending(limit: int32):                                       list<PrintJob>
   update_status(job_id: uuid, status: PrintJobStatus,
                 retry_count: int32,
@@ -269,18 +274,19 @@ port IdGenerator {
 
 ### 4.1 Generación de `CUV` y PDF con QR Dinámico
 
-1. Validar que todas las claves de `template.required_vars` existan en `request.variables` con valor no nulo (si falta alguna, devolver `MISSING_TEMPLATE_VAR`).
-2. Si `handwritten_signature` está presente, adjuntarla al mapa de imágenes bajo la clave reservada `"__signature__"`.
-3. Generar un borrador inicial del PDF con `PdfRenderer.render(...)` y calcular `draft_hash = HashService.sha256_hex(draft_bytes)`.
-4. **Cálculo determinista del `CUV`:**
+1. Cargar la plantilla desde `TemplateRepository.find_by_id(request.template_id)`; si no existe, devolver `TEMPLATE_NOT_FOUND`.
+2. Validar que todas las claves de `template.required_vars` existan en `request.variables` con valor no nulo (si falta alguna, devolver `MISSING_TEMPLATE_VAR`).
+3. Si `handwritten_signature` está presente, adjuntarla al mapa de imágenes bajo la clave reservada `"__signature__"`.
+4. Generar un borrador inicial del PDF con `PdfRenderer.render(...)` y calcular `draft_hash = HashService.sha256_hex(draft_bytes)`.
+5. **Cálculo determinista del `CUV`:**
    - Tomar los primeros 12 caracteres hexadecimales en mayúsculas de `SHA-256(template_id + "|" + draft_hash + "|" + generated_at_utc)`.
    - Formatear como `XXXX-XXXX-XXXX` para lectura humana e ingreso manual en verificadores.
-5. **Payload del QR dinámico:**
+6. **Payload del QR dinámico:**
    - Si `qr_payload_override != null`, usar ese valor.
    - Else si `verification_base_url != null`, construir `<verification_base_url>?cuv=<cuv>`.
-   - Else usar `cuv=<cuv>|sha256=<draft_hash[0..15]>`.
-6. Si `template.include_qr == true` o `template.include_cuv == true`, inyectar `"__cuv__"` y la imagen QR generada por `QrCodeGenerator` y renderizar el PDF final.
-7. Recalcular `sha256_hex` sobre `pdf_bytes` finales y devolver `GeneratedDocument`.
+   - Else usar `cuv=<cuv>|issued=<generated_at_utc>` (evitando incluir `draft_hash`, ya que al incrustar el QR cambia el `sha256_hex` final del PDF).
+7. Si `template.include_qr == true` o `template.include_cuv == true`, inyectar `"__cuv__"` y la imagen QR generada por `QrCodeGenerator` y renderizar el PDF final.
+8. Recalcular `sha256_hex` sobre `pdf_bytes` finales y devolver `GeneratedDocument`.
 
 ### 4.2 Firma Digital (Ley N.º 27269 / PAdES)
 
@@ -311,12 +317,14 @@ port IdGenerator {
    - Negrita: `ESC E n` (`1`/`0`).
    - Avance: `ESC d n` (`feed_lines`).
    - Corte (solo si `profile.supports_cut == true`): `GS V 66 0` (parcial) o `GS V 0` (total).
-3. **Procesamiento de `PrintJob`:**
+3. **Validación, procesamiento y cancelación de `PrintJob`:**
+   - Antes de encolar, validar que `copies >= 1` y que `ticket.blocks` no esté vacío ni contenga bloques sin sus campos obligatorios (ej. `IMAGE` sin `image_bytes`); si falla, devolver `INVALID_TICKET_BLOCK`.
    - Tomar trabajos `PENDING` desde `PrintJobStore`.
    - Verificar conexión / reconectar con `ThermalPrinterPort.connect(profile)`.
    - Enviar `command_bytes` multiplicado por `copies`.
    - Si falla por `PRINTER_DISCONNECTED` o `PRINT_TIMEOUT`, incrementar `retry_count`; si `retry_count < max_retries`, mantener en `PENDING`, de lo contrario pasar a `FAILED`.
    - Si falla por `PERMISSION_DENIED` o `PAPER_OUT`, pasar a `FAILED` de inmediato para requerir acción del operador.
+   - **Cancelación (`cancel_job`):** solo se permite transicionar a `CANCELLED` un trabajo que esté en estado `PENDING` o `FAILED` (nunca `PRINTING` ni `PRINTED`).
 
 ### 4.5 Notas de Plataforma (Revisadas con Context7 MCP)
 
@@ -346,7 +354,7 @@ Cada paso ocupa entre 30 y 50 líneas y deja el módulo compilable y verificable
 
 1. **Enumeraciones y modelos de documentos:** Crear `PaperWidth`, `PrinterTransport`, `PrintJobStatus`, `PrintAlign`, `TicketBlockType`, `SignatureProfile`, `DocMdpPermission`, `SignatureImageFmt`, `DocsHardwareErrCode`, `DocumentTemplate`, `PdfGenerationRequest` y `GeneratedDocument`.
 2. **Modelos de firma y hardware:** Crear `HandwrittenSignature`, `DigitalSignatureRequest`, `DigitalSignatureResult`, `SignatureVerificationReport`, `PrinterProfile`, `TicketBlock`, `TicketDocument` y `PrintJob`.
-3. **Puertos del módulo:** Definir `PdfRenderer`, `QrCodeGenerator`, `HashService`, `Base64Codec`, `DigitalSignatureProvider`, `ThermalPrinterPort`, `PrintJobStore`, `Clock` e `IdGenerator`.
+3. **Puertos del módulo:** Definir `TemplateRepository`, `PdfRenderer`, `QrCodeGenerator`, `HashService`, `Base64Codec`, `DigitalSignatureProvider`, `ThermalPrinterPort`, `PrintJobStore`, `Clock` e `IdGenerator`.
 4. **Validador de `HandwrittenSignature`:** Validar `image_bytes` no vacío, `stroke_count >= 1`, `total_points >= 5`, dimensiones positivas y generación de `base64_data`.
 5. **Generador de `CUV` y servicio `PdfDocumentService`:** Validar `required_vars`, generar `CUV` (`XXXX-XXXX-XXXX`), construir payload QR dinámico y devolver `GeneratedDocument`.
 6. **Fachada `DigitalSignatureService`:** Validar requisitos por perfil PAdES (`tsa_url` en `T`/`LT`/`LTA`, `page_number` en visible) y delegar a `DigitalSignatureProvider`.
@@ -361,13 +369,13 @@ Cada paso ocupa entre 30 y 50 líneas y deja el módulo compilable y verificable
 
 ### 6.1 Criterios de Aceptación (Checklist Booleano)
 
-- [ ] `PdfDocumentService` falla con `MISSING_TEMPLATE_VAR` si falta alguna variable listada en `template.required_vars`.
+- [ ] `PdfDocumentService` falla con `TEMPLATE_NOT_FOUND` si la plantilla no existe en `TemplateRepository` y con `MISSING_TEMPLATE_VAR` si falta alguna variable listada en `template.required_vars`.
 - [ ] El `CUV` generado tiene formato `XXXX-XXXX-XXXX` en mayúsculas y es determinista para el mismo `(template_id, draft_hash, generated_at_utc)`.
 - [ ] `HandwrittenSignature` se rechaza con `EMPTY_SIGNATURE` si `image_bytes` está vacío, `stroke_count < 1` o `total_points < 5`.
 - [ ] `DigitalSignatureService` rechaza solicitudes `PADES_BASELINE_T`, `LT` o `LTA` cuando `tsa_url` no está disponible (`TIMESTAMP_UNAVAILABLE`).
 - [ ] `EscPosCommandBuilder` genera `KEY_VALUE` y `DIVIDER` ajustados exactamente a `32` caracteres en `MM_58` y `48` caracteres en `MM_80`.
 - [ ] `EscPosCommandBuilder` antepone `ESC @` (`0x1B 0x40`) y omite el comando de corte si `profile.supports_cut == false`.
-- [ ] `PrintQueueService` reintenta errores `PRINTER_DISCONNECTED`/`PRINT_TIMEOUT` hasta `max_retries` y falla de inmediato ante `PERMISSION_DENIED` o `PAPER_OUT`.
+- [ ] `PrintQueueService` rechaza `copies < 1` o `blocks` vacíos (`INVALID_TICKET_BLOCK`), reintenta errores `PRINTER_DISCONNECTED`/`PRINT_TIMEOUT` hasta `max_retries`, falla de inmediato ante `PERMISSION_DENIED`/`PAPER_OUT` y permite `cancel_job` solo en estado `PENDING` o `FAILED`.
 - [ ] `ThermalPrinterPort` permite intercambiar `BLUETOOTH_SPP`, `USB_OTG`, `TCP_RAW` y `POS_SDK` sin modificar `PrintQueueService`.
 - [ ] No existe ninguna referencia a términos de un rubro específico ni a SDKs concretos dentro de las secciones 1–3 y 4.1–4.4.
 

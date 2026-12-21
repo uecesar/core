@@ -9,7 +9,7 @@
 
 ## 1. Objetivo
 
-Definir el contrato lógico, el modelo de datos canónico (`LedgerAccount`, `LedgerEntry`, `AccountStatement`, `PaymentIntent`, `ElectronicInvoice`, `TaxpayerRecord`, `CitizenRecord`), los puertos desacoplados y las reglas deterministas del módulo financiero base: contabilidad de movimientos (cargos y abonos inmutables), cálculo exacto de saldos y estados de cuenta en enteros (unidades menores / céntimos) y adaptadores intercambiables para servicios externos peruanos (`RENIEC`, `SUNAT`, `OSE`/`PSE`, `Culqi`, `Niubiz`, `Yape`/`Plin`) sin acoplar el dominio a ningún proveedor.
+Definir el contrato lógico, el modelo de datos canónico (`LedgerAccount`, `LedgerEntry`, `AccountStatement`, `PaymentRequest`, `PaymentResult`, `ElectronicInvoice`, `TaxpayerRecord`, `CitizenRecord`), los puertos desacoplados y las reglas deterministas del módulo financiero base: contabilidad de movimientos (cargos y abonos inmutables), cálculo exacto de saldos y estados de cuenta en enteros (unidades menores / céntimos) y adaptadores intercambiables para servicios externos peruanos (`RENIEC`, `SUNAT`, `OSE`/`PSE`, `Culqi`, `Niubiz`, `Yape`/`Plin`) sin acoplar el dominio a ningún proveedor.
 
 ---
 
@@ -27,7 +27,7 @@ Definir el contrato lógico, el modelo de datos canónico (`LedgerAccount`, `Led
   - Modelo canónico `ElectronicInvoice` (Factura `01`, Boleta `03`, Nota de Crédito `07`, Nota de Débito `08`) con desglose de impuestos (IGV/exonerado/inafecto).
   - Contrato `ElectronicInvoicePort` para envío (`send`), consulta de estado `CDR` (`consult_status`) y persistencia de `cdr_code`, `cdr_description`, `xml_hash` y `cdr_zip_bytes`.
 - **Pasarelas de pago (Perú):**
-  - Contrato único `PaymentGatewayPort` para autorización/cargo, captura, anulación/reembolso y verificación de monto autorizado frente al solicitado.
+  - Contrato único `PaymentGatewayPort` para cobro directo (`charge`), reembolso (`refund`) y verificación de monto autorizado frente al solicitado.
   - Reglas de conversión exacta entre unidades menores internas (`int64` céntimos) y el formato exigido por cada adaptador (`Culqi`, `Niubiz`, `Yape`/`Plin`).
 - **Aritmética monetaria exacta:**
   - Prohibición de coma flotante (`float`/`double`) en saldos, cargos, abonos e impuestos; todos los montos internos usan `int64` en céntimos o `decimal` exacto con redondeo bancario/estándar `HALF_UP`.
@@ -54,7 +54,7 @@ enum CurrencyCode          = PEN | USD
 enum LedgerEntryType       = DEBIT | CREDIT
 enum LedgerAccountStatus   = ACTIVE | FROZEN | CLOSED
 enum PaymentMethodKind     = CARD | YAPE | PLIN | BANK_TRANSFER | CASH | QR_WALLET
-enum PaymentStatus         = PENDING | REQUIRES_ACTION | AUTHORIZED | CAPTURED | FAILED | REFUNDED | VOIDED
+enum PaymentStatus         = PENDING | REQUIRES_ACTION | CAPTURED | FAILED | REFUNDED
 enum InvoiceDocType        = FACTURA | BOLETA | CREDIT_NOTE | DEBIT_NOTE      // Códigos SUNAT: 01, 03, 07, 08
 enum IdentityDocCode       = DNI | RUC | CE | PASSPORT | OTHER                 // Catálogo SUNAT: 1, 6, 4, 7, 0
 enum TaxAffectationType    = GRAVADO | EXONERADO | INAFECTO | GRATUITO         // Ej. Catálogo 07: 10, 20, 30
@@ -62,6 +62,7 @@ enum InvoiceStatus         = DRAFT | SUBMITTED | ACCEPTED | ACCEPTED_WITH_NOTES 
 enum BillingErrorCode      = INVALID_AMOUNT |
                              CURRENCY_MISMATCH |
                              ACCOUNT_NOT_FOUND |
+                             ACCOUNT_FROZEN |
                              ACCOUNT_CLOSED |
                              DUPLICATE_ENTRY |
                              AMOUNT_MISMATCH |
@@ -146,7 +147,7 @@ dto TaxpayerRecord {
 
 dto PaymentRequest {
   idempotency_key:          string
-  purchase_number:          string          // Identificador único de orden (compatible con Niubiz <= 12 chars)
+  purchase_number:          string          // Identificador único de orden (máximo 12 caracteres alfanuméricos)
   account_id:               uuid?
   amount_cents:             int64           // Siempre > 0
   currency:                 CurrencyCode
@@ -154,7 +155,6 @@ dto PaymentRequest {
   source_token:             string          // Token opaco de tarjeta o billetera (nunca PAN/CVV)
   customer_email:           string?
   description:              string?
-  capture_immediately:      boolean         // Default: true
   metadata:                 map<string, string>
 }
 
@@ -273,6 +273,7 @@ port IdGenerator {
 1. **Inmutabilidad (*append-only*):** Nunca se edita ni elimina un `LedgerEntry`. Cualquier corrección se registra como un asiento inverso referenciando `reversal_of_entry_id`.
 2. **Validaciones previas al registro:**
    - Si la cuenta no existe → `ACCOUNT_NOT_FOUND`.
+   - Si `account.status == FROZEN` → `ACCOUNT_FROZEN` (bloquea nuevos `DEBIT` y `CREDIT`; solo permite consultas y `build_statement`).
    - Si `account.status == CLOSED` → `ACCOUNT_CLOSED`.
    - Si `amount_cents <= 0` → `INVALID_AMOUNT`.
    - Si `entry.currency != account.currency` → `CURRENCY_MISMATCH`.
@@ -294,20 +295,22 @@ port IdGenerator {
      - `verificador = 11 - resto`; si `10` → `0`, si `11` → `1`.
    - Si no coincide, devolver `INVALID_RUC_FORMAT` sin consumir cuota del proveedor.
 
-### 4.3 Validación de Pago e Integridad de Monto
+### 4.3 Validación de Pago, Reembolso e Integridad de Monto
 
-1. Validar `amount_cents > 0` y `source_token` no vacío antes de invocar `PaymentGatewayPort.charge`.
+1. Validar `amount_cents > 0`, `purchase_number` no vacío (≤ 12 caracteres) y `source_token` no vacío antes de invocar `PaymentGatewayPort.charge`.
 2. **Verificación obligatoria post-autorización:**
    - Comparar `result.authorized_amount_cents == request.amount_cents` y `result.currency == request.currency`.
    - Si no coinciden, devolver `AMOUNT_MISMATCH` y **no** registrar el abono en el libro mayor.
-3. Si el resultado es `AUTHORIZED` o `CAPTURED`, registrar el asiento `CREDIT` en el libro mayor usando la misma `idempotency_key` para evitar doble abono.
+3. Si el resultado es `CAPTURED`, registrar el asiento `CREDIT` en el libro mayor usando la misma `idempotency_key` para evitar doble abono.
 4. Si el resultado es `REQUIRES_ACTION` (ej. desafío 3DS), no abonar aún y propagar `action_code`/`action_url`.
+5. **Reembolso (`refund`):** validar `amount_cents > 0`, invocar `PaymentGatewayPort.refund(...)` con `idempotency_key` propia y, si devuelve `REFUNDED`, registrar el asiento inverso `DEBIT` en el libro mayor referenciando el asiento original en `reversal_of_entry_id`.
 
 ### 4.4 Validación de Facturación Electrónica (`SUNAT`/`OSE`/`PSE`)
 
-1. Validar consistencia aritmética de cada `InvoiceItem`:
+1. Validar consistencia aritmética de cada `InvoiceItem` y de la cabecera:
    - `line_total_cents == line_subtotal_cents + line_tax_cents`.
-   - `grand_total_cents == sum(line_total_cents)`.
+   - Si `affectation` es `EXONERADO`, `INAFECTO` o `GRATUITO`, exigir `line_tax_cents == 0`.
+   - `subtotal_cents == sum(line_subtotal_cents)`, `tax_total_cents == sum(line_tax_cents)` y `grand_total_cents == subtotal_cents + tax_total_cents`.
    - Si hay discrepancia, devolver `INVALID_TAX_CALCULATION` antes de enviar.
 2. Validar consistencia de tipo de comprobante:
    - `FACTURA` (`01`) exige `customer_doc_type == RUC` (11 dígitos válidos).
@@ -361,12 +364,12 @@ Cada paso ocupa entre 30 y 50 líneas y deja el módulo compilable y verificable
 
 - [ ] Todos los montos monetarios del dominio usan `int64` en unidades menores (`*_cents`) o `decimal` exacto; cero uso de `float`/`double`.
 - [ ] `LedgerService` impide modificar o eliminar asientos existentes y solo corrige mediante asiento inverso (`reversal_of_entry_id`).
-- [ ] `LedgerService` garantiza idempotencia por `idempotency_key`, rechaza `amount_cents <= 0` (`INVALID_AMOUNT`) y valida coincidencia de moneda (`CURRENCY_MISMATCH`).
+- [ ] `LedgerService` garantiza idempotencia por `idempotency_key`, rechaza `amount_cents <= 0` (`INVALID_AMOUNT`), bloquea movimientos en cuentas `FROZEN` (`ACCOUNT_FROZEN`) o `CLOSED` (`ACCOUNT_CLOSED`) y valida coincidencia de moneda (`CURRENCY_MISMATCH`).
 - [ ] `AccountStatement` cumple exactamente `closing_balance_cents == opening_balance_cents + total_credits_cents - total_debits_cents`.
 - [ ] El validador local rechaza DNIs distintos de 8 dígitos (`INVALID_DNI_FORMAT`) y RUCs con dígito verificador módulo 11 inválido (`INVALID_RUC_FORMAT`) sin llamar al proveedor externo.
 - [ ] `PaymentService` rechaza con `AMOUNT_MISMATCH` y no abona si `authorized_amount_cents != request.amount_cents` o cambia la moneda.
-- [ ] `PaymentService` trata `REQUIRES_ACTION` (3DS) sin abonar hasta recibir confirmación final.
-- [ ] `ElectronicInvoiceService` exige `RUC` en `FACTURA` (`01`), documento de referencia en notas (`07`/`08`) y consistencia aritmética exacta (`INVALID_TAX_CALCULATION`).
+- [ ] `PaymentService` trata `REQUIRES_ACTION` (3DS) sin abonar hasta recibir confirmación final, y al confirmar un `refund` registra el asiento inverso `DEBIT` con `reversal_of_entry_id`.
+- [ ] `ElectronicInvoiceService` exige `RUC` en `FACTURA` (`01`), documento de referencia en notas (`07`/`08`), `line_tax_cents == 0` en ítems exonerados/inafectos/gratuitos y consistencia aritmética exacta de subtotal, impuestos y total (`INVALID_TAX_CALCULATION`).
 - [ ] Ante *timeout* en envío de comprobante, se conserva el mismo correlativo con estado `PENDING_CDR` y se resuelve mediante `consult_cdr`.
 - [ ] Los adaptadores `Culqi` y `Niubiz` son intercambiables bajo `PaymentGatewayPort` ocultando la diferencia entre `amount` en céntimos y `amount` decimal.
 - [ ] No existe ninguna referencia a términos de un rubro específico ni a SDKs concretos dentro de las secciones 1–3 y 4.1–4.4.
@@ -377,6 +380,7 @@ Cada paso ocupa entre 30 y 50 líneas y deja el módulo compilable y verificable
 - **Sí:** Verificar `authorized_amount_cents == request.amount_cents` después de cada autorización. *Razón:* Recomendación explícita en la documentación oficial de Niubiz verificada con Context7 MCP.
 - **Sí:** Usar `consult_cdr` para comprobantes en estado `PENDING_CDR`. *Razón:* Evita duplicar correlativos SUNAT cuando ocurre un corte de red durante el envío (patrón verificado en `Greenter`).
 - **Sí:** Validar DNI y RUC (módulo 11) localmente antes de consultar proveedores externos. *Razón:* Reduce latencia, errores y consumo innecesario de cuota API.
+- **No:** Captura diferida ni anulación (`void`) separada en `PaymentGatewayPort`. *Razón:* Mantener el contrato simple con `charge` (captura inmediata) + `refund` cubre de forma uniforme a `Culqi`, `Niubiz` y `Yape`/`Plin`.
 - **No:** Almacenar PAN/CVV o llaves privadas de pasarelas/SOL en clientes móviles. *Razón:* Riesgo crítico de seguridad y cumplimiento PCI-DSS.
 - **No:** Editar o borrar registros de `LedgerEntry`. *Razón:* Compromete la auditabilidad y la reconciliación contable.
 

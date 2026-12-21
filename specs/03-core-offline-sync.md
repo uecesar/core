@@ -39,7 +39,7 @@ Definir el contrato lógico, el modelo de datos canónico (`OutboxEvent`, `SyncC
 
 ### Fuera de alcance (`Out of Scope`)
 
-- Scripts DDL, migraciones SQL o motor concreto de base de datos (pertenecen a la futura spec `04-core-database` o al proyecto consumidor).
+- Scripts DDL, migraciones SQL o motor concreto de base de datos (pertenecen a `04-core-database` o al proyecto consumidor).
 - Emisión, validación o rotación de tokens de autenticación JWT/OAuth2 (pertenecen a `01-core-identity-auth`; aquí solo se inyectan encabezados opacos vía puerto `AuthContextProvider`).
 - Lógica, entidades o reglas de conflicto propias de un rubro de negocio específico.
 - Pantallas de estado de sincronización, indicadores visuales, banners o notificaciones push al usuario.
@@ -144,6 +144,7 @@ dto SyncConfig {
   max_payload_bytes:        int32           // Por defecto: 262144 (256 KiB)
   in_flight_lease_ms:       int64           // Por defecto: 60000 (60 s para recuperar huérfanos)
   clock_sync_max_age_ms:    int64           // Por defecto: 300000 (5 min)
+  max_pull_pages:           int32           // Por defecto: 20 (límite de páginas por ciclo pull)
   default_conflict_policy:  ConflictResolution  // Por defecto: LAST_WRITE_WINS
   entity_conflict_policies: map<string, ConflictResolution>
   protocol_version:         int32           // Por defecto: 1
@@ -220,6 +221,7 @@ port OutboxStore {
   mark_dead_letter(event_id: uuid, error_code: SyncErrorCode,
                    message: string?):                                 void
   mark_conflict(conflict: SyncConflict):                              void
+  release_in_flight(event_ids: list<uuid>):                           void   // Devuelve IN_FLIGHT -> PENDING sin incrementar retry_count
   recover_expired_in_flight(now_utc: timestamp_utc,
                             lease_ms: int64):                         int32
   next_sequence_number(device_id: string):                            int64
@@ -326,7 +328,8 @@ Dado `attempt = retry_count + 1` (base 1):
 5. **Fase `push`:**
    - Tomar hasta `config.batch_size` eventos con `claim_pending_batch`.
    - Enviar `SyncBatchRequest` con `protocol_version = config.protocol_version`.
-   - Verificar compatibilidad de `protocol_version` en `SyncBatchResponse`; si no coincide, devolver `PROTOCOL_MISMATCH` y revertir eventos `IN_FLIGHT` a `PENDING`.
+   - Verificar compatibilidad de `protocol_version` en `SyncBatchResponse`; si no coincide, devolver `PROTOCOL_MISMATCH` y ejecutar `OutboxStore.release_in_flight(event_ids)` para devolver los eventos a `PENDING` sin incrementar `retry_count`.
+   - Si el transporte devuelve `AUTH_REQUIRED`, ejecutar `OutboxStore.release_in_flight(event_ids)` y abortar el ciclo sin agotar reintentos.
    - Para cada `EventAck`:
      - `ACCEPTED` → `mark_synced`.
      - `DUPLICATE` → `mark_synced` (contabilizando en `duplicate_count`).
@@ -336,7 +339,7 @@ Dado `attempt = retry_count + 1` (base 1):
    - Si falla el transporte completo (timeout o desconexión), aplicar `mark_retryable_failure` a todos los eventos del lote.
 6. **Fase `pull`:**
    - Leer `SyncCursor.last_cursor` para `(transport.kind(), remote_node_id)`.
-   - Ejecutar `pull(PullRequest)` en bucle mientras `has_more == true` (respetando un límite seguro de páginas por ciclo).
+   - Ejecutar `pull(PullRequest)` en bucle mientras `has_more == true` hasta un máximo de `config.max_pull_pages` páginas por ciclo.
    - Para cada evento remoto, invocar `RemoteEventApplier.apply(event)` de forma idempotente.
    - Persistir `next_cursor` solo después de aplicar exitosamente toda la página.
 

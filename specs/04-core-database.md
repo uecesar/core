@@ -9,7 +9,7 @@
 
 ## 1. Objetivo
 
-Definir el esquema relacional lógico ANSI, las convenciones de nomenclatura e indexación, las reglas de migración versionada inmutable, los puertos de persistencia/transacción y el flujo determinista de importación tabular (`CSV`/`XLSX`) del `core`, de modo que el mismo modelo pueda implementarse indistintamente en SQLite (offline), PostgreSQL, SQL Server o MySQL sin acoplar la lógica de negocio a un motor o ORM específico.
+Definir el esquema relacional lógico ANSI, las convenciones de nomenclatura e indexación, las reglas de migración versionada inmutable, los puertos de persistencia/transacción y el flujo determinista de importación tabular (`CSV`/`XLSX`) del `core`, de modo que el mismo modelo pueda implementarse indistintamente en SQLite (offline), PostgreSQL, SQL Server, MySQL u Oracle sin acoplar la lógica de negocio a un motor o ORM específico.
 
 ---
 
@@ -19,10 +19,10 @@ Definir el esquema relacional lógico ANSI, las convenciones de nomenclatura e i
 
 - **Esquema lógico ANSI de tablas base del core:**
   - Sincronización (`03-core-offline-sync`): `outbox_events`, `sync_cursors`, `sync_conflicts`.
-  - Identidad y auditoría (`01-core-identity-auth`): referencias lógicas e invariantes para `auth_users`, `auth_refresh_tokens`, `auth_roles`, `auth_user_roles`, `auth_shifts`, `auth_audit_logs` y `auth_user_consents`.
+  - Identidad y auditoría (`01-core-identity-auth`): referencias lógicas e invariantes para `auth_users`, `auth_refresh_tokens`, `auth_mfa_challenges`, `auth_password_recovery_tokens`, `auth_roles`, `auth_user_roles`, `auth_shifts`, `auth_audit_logs` y `auth_user_consents`.
   - Control de versiones de esquema: `core_schema_migrations`.
   - Staging de importación tabular: `core_import_jobs`, `core_import_rows`.
-- **Matriz de equivalencia de tipos neutros** para PostgreSQL, SQL Server, SQLite y MySQL (alineada con `standards/databases.md`).
+- **Matriz de equivalencia de tipos neutros** para PostgreSQL, SQL Server, SQLite, MySQL y Oracle (alineada con `standards/databases.md`).
 - **Reglas de integridad y auditoría:**
   - Claves primarias, claves foráneas, índices únicos y no únicos explícitos (`pk_`, `fk_`, `ix_`, `ux_`).
   - Garantía de *append-only* (solo inserción) para tablas de bitácora y consentimientos.
@@ -36,8 +36,8 @@ Definir el esquema relacional lógico ANSI, las convenciones de nomenclatura e i
 
 - Scripts DDL ejecutables específicos de un único proveedor acoplados a extensiones propietarias (se generan en cada proyecto consumidor o en `scripts/sql/`).
 - Entidades de negocio propias de un rubro específico.
-- Consultas geoespaciales, índices espaciales (`PostGIS`, `R-Tree`) o búsqueda de texto completo `FTS5` (pertenecen a la futura spec `07-core-geo`).
-- Motor de exportación a `.xlsx`/`.csv`/`.pdf` (pertenece a la futura spec `08-core-reports`).
+- Consultas geoespaciales, índices espaciales (`PostGIS`, `R-Tree`) o búsqueda de texto completo `FTS5` (pertenecen a `07-core-geo`).
+- Motor de exportación a `.xlsx`/`.csv`/`.pdf` (pertenece a `08-core-reports`).
 - Replicación física de base de datos, *sharding*, particionamiento avanzado o respaldo en nube gestionada.
 - Interfaces de usuario para mapeo visual de columnas o pantallas de carga de archivos.
 
@@ -50,7 +50,7 @@ Definir el esquema relacional lógico ANSI, las convenciones de nomenclatura e i
 ### 3.1 Enumeraciones
 
 ```text
-enum DatabaseEngine      = SQLITE | POSTGRESQL | SQLSERVER | MYSQL
+enum DatabaseEngine      = SQLITE | POSTGRESQL | SQLSERVER | MYSQL | ORACLE
 enum ColumnDataType      = STRING | INT32 | INT64 | DECIMAL | BOOLEAN | UUID | TIMESTAMP_UTC | JSON
 enum ImportFormat        = CSV | XLSX
 enum ImportDuplicateMode = SKIP | OVERWRITE | REJECT
@@ -169,9 +169,23 @@ table core_import_rows {
 }
 ```
 
-### 3.3 DTOs del Importador Tabular
+### 3.3 DTOs de Migración e Importación Tabular
 
 ```text
+dto MigrationScript {
+  version:            string          // Ej. "1", "2.1"
+  description:        string
+  script_name:        string          // Ej. "V1__init.sql"
+  sql_content:        string
+  checksum_sha256:    string
+}
+
+dto UpsertSummary {
+  imported_rows:      int32
+  skipped_rows:       int32
+  rejected_rows:      int32
+}
+
 dto ImportColumnMapping {
   source_header:      string          // Nombre del encabezado en CSV/XLSX (sin sensibilidad a mayúsculas)
   target_column:      string          // Nombre snake_case de columna destino
@@ -237,8 +251,8 @@ port TabularFileReader {
 }
 
 port ImportRepository {
-  save_job(job: json):                                              void
-  save_rows_batch(rows: list<json>):                                void
+  save_job(job: core_import_jobs):                                  void
+  save_rows_batch(rows: list<core_import_rows>):                    void
   upsert_target_batch(target_table: string,
                       rows: list<map<string, json?>>,
                       unique_key_columns: list<string>,
@@ -261,17 +275,17 @@ port IdGenerator {
 
 ### 4.1 Equivalencia de Tipos Neutros por Motor
 
-| Tipo Neutro | PostgreSQL | SQL Server | SQLite (Offline) | MySQL 8+ |
-| :--- | :--- | :--- | :--- | :--- |
-| `uuid` | `UUID` | `UNIQUEIDENTIFIER` | `TEXT` (36 chars) | `CHAR(36)` |
-| `string` | `VARCHAR(n)` / `TEXT` | `NVARCHAR(n)` | `TEXT` | `VARCHAR(n)` / `TEXT` |
-| `int32` | `INTEGER` | `INT` | `INTEGER` | `INT` |
-| `int64` | `BIGINT` | `BIGINT` | `INTEGER` | `BIGINT` |
-| `decimal` | `NUMERIC(18,4)` | `DECIMAL(18,4)` | `TEXT` o `INTEGER` (centavos) | `DECIMAL(18,4)` |
-| `boolean` | `BOOLEAN` | `BIT` | `INTEGER` (`0`/`1`) | `TINYINT(1)` |
-| `timestamp_utc` | `TIMESTAMPTZ` | `DATETIME2` | `TEXT` (ISO-8601 UTC) | `DATETIME(6)` |
-| `json` | `JSONB` | `NVARCHAR(MAX)` | `TEXT` | `JSON` |
-| `bytes` | `BYTEA` | `VARBINARY(MAX)` | `BLOB` | `LONGBLOB` |
+| Tipo Neutro | PostgreSQL | SQL Server | SQLite (Offline) | MySQL 8+ | Oracle (19c / 23ai) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `uuid` | `UUID` | `UNIQUEIDENTIFIER` | `TEXT` (36 chars) | `CHAR(36)` | `RAW(16)` / `VARCHAR2(36)` |
+| `string` | `VARCHAR(n)` / `TEXT` | `NVARCHAR(n)` | `TEXT` | `VARCHAR(n)` / `TEXT` | `VARCHAR2(n)` / `CLOB` |
+| `int32` | `INTEGER` | `INT` | `INTEGER` | `INT` | `NUMBER(10)` |
+| `int64` | `BIGINT` | `BIGINT` | `INTEGER` | `BIGINT` | `NUMBER(19)` |
+| `decimal` | `NUMERIC(18,4)` | `DECIMAL(18,4)` | `TEXT` o `INTEGER` (centavos) | `DECIMAL(18,4)` | `NUMBER(18,4)` |
+| `boolean` | `BOOLEAN` | `BIT` | `INTEGER` (`0`/`1`) | `TINYINT(1)` | `NUMBER(1)` / `BOOLEAN` (23ai) |
+| `timestamp_utc` | `TIMESTAMPTZ` | `DATETIME2` | `TEXT` (ISO-8601 UTC) | `DATETIME(6)` | `TIMESTAMP WITH TIME ZONE` |
+| `json` | `JSONB` | `NVARCHAR(MAX)` | `TEXT` | `JSON` | `JSON` (21c+) / `CLOB` |
+| `bytes` | `BYTEA` | `VARBINARY(MAX)` | `BLOB` | `LONGBLOB` | `BLOB` |
 
 ### 4.2 Regla de Escritura Atómica (Transactional Outbox)
 
@@ -315,8 +329,8 @@ port IdGenerator {
    - Si `config.dry_run == false`, aplicar `upsert_target_batch` en bloques de `config.batch_size` dentro de `UnitOfWork`.
 5. **Estado final:**
    - `invalid_rows == 0` → `COMPLETED`.
-   - `invalid_rows > 0` y (`imported_rows > 0` o `skipped_rows > 0`) → `COMPLETED_WITH_ERRORS`.
-   - `invalid_rows > 0` y `imported_rows == 0` → `FAILED`.
+   - `invalid_rows > 0` y (`valid_rows > 0` si `dry_run == true`, o `imported_rows > 0` o `skipped_rows > 0` si `dry_run == false`) → `COMPLETED_WITH_ERRORS`.
+   - En cualquier otro caso (`invalid_rows > 0` sin filas válidas/procesadas) → `FAILED`.
 
 ### 4.6 Notas de Plataforma (Revisadas con Context7 MCP)
 

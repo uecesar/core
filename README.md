@@ -1,20 +1,34 @@
 # Core
 
-Fuente Única de Verdad del **Composable Core (`core`)**: especificaciones lógicas, modelos de datos canónicos, puertos y reglas deterministas agnósticas al lenguaje y framework.
+**Monorepo** y Fuente Única de Verdad del **Composable Core (`core`)**: `specs/` contiene especificaciones lógicas, modelos de datos canónicos, puertos y reglas deterministas **100% agnósticas al lenguaje y framework**, mientras que cada carpeta `core-*` aloja una implementación independiente por stack.
 
 Consulta [AGENTS.md](./AGENTS.md) para las reglas de diseño y el flujo Spec-Driven (`/spec` y `/spec-impl`), y [ARCHITECTURE.md](./ARCHITECTURE.md) para la arquitectura base, Clean Code, SOLID y guías por stack (`standards/`).
 
-## Estructura
+## Estructura del Monorepo
 
 ```text
 .
+├── .gitignore             # Reglas multi-stack (Java/Gradle, Flutter, Kotlin/Android, Node/.NET, IDEs, macOS)
 ├── AGENTS.md              # Instrucciones maestras y reglas del core
 ├── ARCHITECTURE.md        # Arquitectura transversal, Clean Code, SOLID y convenciones
 ├── standards/             # Guías por stack (Spring Boot, Flutter, Kotlin, BD, React/.NET)
 ├── .antigravity/skills/   # Skills de Spec-Driven Development
-├── specs/                 # Especificaciones numeradas (00..08)
+├── specs/                 # Especificaciones numeradas (00..08), 100% agnósticas al lenguaje
+├── core-spring-boot/      # Proyecto independiente: Java 21+ / Spring Boot
+├── core-flutter/          # Proyecto independiente: Dart / Flutter
+├── core-kotlin/           # Proyecto independiente: Kotlin / Android Nativo
 └── README.md
 ```
+
+## Implementaciones por Stack
+
+Cada carpeta `core-*` es un proyecto independiente que puede abrirse, compilarse, probarse y revisarse por separado, con sus propios `README.md` y `AGENTS.md` referenciando `../ARCHITECTURE.md`, `../standards/<stack>.md` y `../specs/`.
+
+| Carpeta | Stack | Guía de Estándar | Estado |
+| :--- | :--- | :--- | :--- |
+| [core-spring-boot/](./core-spring-boot/README.md) | Java 21+ / Spring Boot (3.x – 4.x) | [standards/spring-boot.md](./standards/spring-boot.md) | Estructura base |
+| [core-flutter/](./core-flutter/README.md) | Dart / Flutter | [standards/flutter.md](./standards/flutter.md) | Estructura base |
+| [core-kotlin/](./core-kotlin/README.md) | Kotlin / Android Nativo | [standards/kotlin-android.md](./standards/kotlin-android.md) | Estructura base |
 
 ## Estado de Especificaciones
 

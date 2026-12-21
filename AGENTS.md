@@ -1,6 +1,6 @@
 # Core — Blueprint Maestro (Agnóstico al Lenguaje)
 
-> **Propósito:** Este repositorio es la **Fuente Única de Verdad** del *Composable Core* (`core`). Aquí NO se escribe código de producción atado a un solo lenguaje o framework; aquí se diseñan, refinan y versionan las **especificaciones lógicas, contratos de datos, puertos y reglas deterministas** de cada módulo base.
+> **Propósito:** Este repositorio es un **Monorepo** y la **Fuente Única de Verdad** del *Composable Core* (`core`). En `specs/` se diseñan, refinan y versionan las **especificaciones lógicas, contratos de datos, puertos y reglas deterministas** 100% agnósticas al lenguaje; cada carpeta `core-*` en la raíz aloja una implementación independiente por stack.
 
 ---
 
@@ -37,6 +37,7 @@ Al generar especificaciones (`/spec`) o implementar módulos (`/spec-impl`) a pa
 
 ```text
 core/
+├── .gitignore                       # Reglas multi-stack (Java/Gradle, Flutter, Kotlin/Android, Node/.NET, IDEs, macOS)
 ├── AGENTS.md                        # Este archivo (instrucciones maestras para Antigravity)
 ├── ARCHITECTURE.md                  # Arquitectura base, Clean Code, SOLID, API y nomenclaturas
 ├── .antigravity/skills/             # Skills instaladas de Klerith/fernando-skills
@@ -46,7 +47,7 @@ core/
 │   ├── kotlin-android.md            # Kotlin / Android Nativo (offline-first)
 │   ├── databases.md                 # SQL Server, PostgreSQL y SQLite
 │   └── secondary-stacks.md          # React / Next.js y .NET (C#)
-├── specs/                           # Blueprints numerados secuencialmente
+├── specs/                           # Blueprints numerados secuencialmente (100% agnósticos al lenguaje)
 │   ├── 00-core-common.md            # Primitivas compartidas (Result, ApiResponse, Clock, UUIDv7, Hash, QR)
 │   ├── 01-core-identity-auth.md     # RBAC, turnos, JWT/OAuth2, auditoría inmutable, Ley N.º 29733
 │   ├── 02-core-capture.md           # Extractor universal de identidad (MRZ TD1/TD3 + PDF417 + QR)
@@ -56,8 +57,17 @@ core/
 │   ├── 06-core-billing-payments.md  # Libro mayor genérico + adaptadores Perú (RENIEC, SUNAT, OSE, pasarelas)
 │   ├── 07-core-geo.md               # Primitivas espaciales, secuencias direccionales (GTFS), FTS5/PMTiles
 │   └── 08-core-reports.md           # Exportación tabular local/remota (XLSX, CSV, PDF con imágenes)
+├── core-spring-boot/                # Proyecto independiente: Java 21+ / Spring Boot
+├── core-flutter/                    # Proyecto independiente: Dart / Flutter
+├── core-kotlin/                     # Proyecto independiente: Kotlin / Android Nativo
 └── README.md
 ```
+
+### Reglas de Monorepo
+
+- **`specs/` es 100% agnóstico:** Prohibido incluir código, dependencias o detalles de un stack específico dentro de `specs/`.
+- **Aislamiento entre proyectos `core-*`:** Cada carpeta `core-*` es un proyecto independiente que puede abrirse, compilarse, probarse y revisarse por separado, con su propia configuración de build y sus propios `README.md` y `AGENTS.md` apuntando a `../ARCHITECTURE.md`, `../standards/<stack>.md` y `../specs/`.
+- **Sin acoplamiento cruzado:** Ningún proyecto `core-*` debe importar archivos ni código de otro `core-*`.
 
 ---
 

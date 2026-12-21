@@ -1,5 +1,6 @@
 package com.uecesar.common.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.Objects;
@@ -15,7 +16,11 @@ import java.util.Objects;
  * @param <T>       tipo de la carga útil
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record ApiResponse<T>(Instant timestamp, int status, String message, T data) {
+public record ApiResponse<T>(
+        @JsonFormat(shape = JsonFormat.Shape.STRING, timezone = "UTC") Instant timestamp,
+        int status,
+        String message,
+        T data) {
 
     public ApiResponse {
         Objects.requireNonNull(timestamp, "timestamp no puede ser nulo");

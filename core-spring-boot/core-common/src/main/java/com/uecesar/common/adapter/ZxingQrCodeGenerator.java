@@ -6,6 +6,7 @@ import com.google.zxing.WriterException;
 import com.google.zxing.client.j2se.MatrixToImageWriter;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import com.uecesar.common.model.CommonErrorCode;
 import com.uecesar.common.model.Result;
 import com.uecesar.common.port.QrCodeGenerator;
@@ -21,9 +22,11 @@ import java.util.Map;
 public final class ZxingQrCodeGenerator implements QrCodeGenerator {
 
     private static final int MIN_SIZE_PX = 64;
+    private static final int QUIET_ZONE_MODULES = 4;
     private static final Map<EncodeHintType, Object> HINTS = Map.of(
             EncodeHintType.CHARACTER_SET, StandardCharsets.UTF_8.name(),
-            EncodeHintType.MARGIN, 1
+            EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M,
+            EncodeHintType.MARGIN, QUIET_ZONE_MODULES
     );
 
     @Override

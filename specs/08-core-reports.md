@@ -230,17 +230,17 @@ Antes de invocar cualquier renderizador:
 ### 4.7 Notas de Plataforma (Referencia para implementación concreta)
 
 - **Backend Java / Spring Boot:**
-  - `.xlsx`: Apache POI (`SXSSFWorkbook` para modo streaming con miles de filas).
-  - `.pdf`: OpenPDF o iText (verificar licencia compatible con el contrato).
+  - `.xlsx`: Apache POI (`SXSSFWorkbook` con ventana de filas en streaming para miles de registros). Abrir siempre en `try-with-resources` para asegurar `close()` / `dispose()` y evitar archivos temporales `poi-sxssf-sheet*.xml` huérfanos en disco.
+  - `.pdf`: **OpenPDF** (licencia LGPL/MPL, preferida sobre iText AGPL en licitaciones), usando `PdfPTable` con `setHeaderRows(1)` para repetir encabezados entre páginas.
   - QR offline: ZXing (`com.google.zxing:core` + `javase`).
   - Endpoints sugeridos: `POST /api/v1/reports/export` (síncrono), `POST /api/v1/reports/jobs` (asíncrono), `GET /api/v1/reports/jobs/{jobId}` (estado/descarga), todos envueltos en `ApiResponse<T>` excepto la descarga binaria directa.
 - **Mobile Flutter / Dart:**
-  - `.pdf`: paquete `pdf` (soporta tablas paginadas, imágenes PNG/JPG y `BarcodeWidget` QR 100% offline).
+  - `.pdf`: paquete `pdf` (`davbfr/dart_pdf`) usando `pw.MultiPage` (configurar `maxPages` explícitamente para reportes largos, ya que por defecto es `20`), `pw.TableHelper.fromTextArray`, `pw.MemoryImage(bytes)` para imágenes/firmas, `pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), ...)` para QR 100% offline y `pw.Inseparable` para evitar que una firma se corte entre páginas.
   - `.xlsx`: paquete `excel` o `syncfusion_flutter_xlsio` (evaluar licencia).
   - `.csv`: generador propio RFC 4180 o paquete `csv`.
   - Almacenamiento local: `path_provider` + `share_plus` / `open_filex`.
 - **Mobile Kotlin / Android Nativo:**
-  - `.pdf`: `android.graphics.pdf.PdfDocument` o OpenPDF/iText compatible con Android.
+  - `.pdf`: `android.graphics.pdf.PdfDocument` o OpenPDF compatible con Android.
   - QR offline: ZXing `core` generando `Bitmap` → PNG `ByteArray`.
   - Almacenamiento local: `Context.filesDir` / `MediaStore` + `FileProvider` para compartir.
 

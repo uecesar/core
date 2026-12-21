@@ -119,6 +119,8 @@ port QrCodeGenerator {
 
 ## 5. Plan de Implementación Ordenado
 
+> **Regla obligatoria por paso (`/context7-mcp`):** Para cada paso de implementación, se debe analizar con `/context7-mcp` (verificando documentación oficial vigente de las librerías, frameworks, SDKs o APIs involucradas) y aplicar sus mejoras sugeridas antes de pasar al siguiente paso.
+
 Cada paso ocupa entre 30 y 50 líneas y deja el módulo compilable y verificable:
 
 1. **Tipos base:** Crear `CommonErrorCode`, `Result<T, E>` y `ApiResponse<T>` con constructores `success` / `error`.

@@ -27,4 +27,4 @@ Consulta [AGENTS.md](./AGENTS.md) para las reglas de diseño y el flujo Spec-Dri
 | `05` | `core-docs-hardware` | `specs/05-core-docs-hardware.md` | Draft |
 | `06` | `core-billing-payments` | `specs/06-core-billing-payments.md` | Draft |
 | `07` | `core-geo` | `specs/07-core-geo.md` | Draft |
-| `08` | `core-reports` | `specs/08-core-reports.md` | Pendiente |
+| `08` | `core-reports` | `specs/08-core-reports.md` | Draft |

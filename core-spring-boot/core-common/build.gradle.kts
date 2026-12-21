@@ -1,3 +1,7 @@
+plugins {
+    `java-test-fixtures`
+}
+
 dependencies {
     api("com.fasterxml.jackson.core:jackson-annotations:2.18.3")
 

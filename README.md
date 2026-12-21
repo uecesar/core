@@ -24,7 +24,7 @@ Consulta [AGENTS.md](./AGENTS.md) para las reglas de diseño y el flujo Spec-Dri
 | `02` | `core-capture` | `specs/02-core-capture.md` | Draft |
 | `03` | `core-offline-sync` | `specs/03-core-offline-sync.md` | Draft |
 | `04` | `core-database` | `specs/04-core-database.md` | Draft |
-| `05` | `core-docs-hardware` | `specs/05-core-docs-hardware.md` | Pendiente |
+| `05` | `core-docs-hardware` | `specs/05-core-docs-hardware.md` | Draft |
 | `06` | `core-billing-payments` | `specs/06-core-billing-payments.md` | Pendiente |
 | `07` | `core-geo` | `specs/07-core-geo.md` | Pendiente |
 | `08` | `core-reports` | `specs/08-core-reports.md` | Pendiente |

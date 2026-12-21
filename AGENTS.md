@@ -28,8 +28,9 @@ Al generar especificaciones (`/spec`) o implementar módulos (`/spec-impl`) a pa
    - Ningún módulo del core debe obligar al uso de APIs cloud de cobro por petición para mapas o búsquedas básicas.
 
 5. **Flujo de Trabajo Spec-Driven (`Klerith/fernando-skills`):**
+   - **Obligatorio leer la skill antes de actuar:** `.antigravity/skills/spec/SKILL.md` (para `/spec`) y `.antigravity/skills/spec-impl/SKILL.md` (para `/spec-impl`), registrados también mediante `.agents/skills.json`.
    - **Fase `/spec`:** Describe el problema (no la solución), haz preguntas aclaratorias antes de escribir nada, refina en 2–3 iteraciones y guarda en `specs/NN-slug.md` con estado `Draft`. **Solo el humano cambia el estado a `Approved`.**
-   - **Fase `/spec-impl`:** Valida que la spec esté en `Approved` antes de escribir código. Aplica obligatoriamente las reglas de `ARCHITECTURE.md` y la guía correspondiente en `standards/<stack>.md`. Implementa **paso a paso con pausas** (30–50 líneas por paso) para que el humano revise el diff en cada iteración. Si algo cambia a mitad de camino, se detiene la implementación, se actualiza primero la spec y luego se continúa.
+   - **Fase `/spec-impl`:** Valida que la spec esté en `Approved` antes de escribir código, respeta `specs/.spec-config.yml` (`AutoCreateBranch`, `AutoCommitSteps`), muestra el resumen previo (objetivo, alcance, plan y criterios) antes del Paso 1 y aplica obligatoriamente las reglas de `ARCHITECTURE.md` y `standards/<stack>.md`. Implementa **paso a paso con pausas** (30–50 líneas por paso) y cierra verificando el checklist de criterios uno por uno antes de que el humano cambie el estado a `Implemented`. Si algo cambia a mitad de camino, se detiene la implementación, se actualiza primero la spec y luego se continúa.
 
 ---
 

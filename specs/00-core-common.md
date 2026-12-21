@@ -1,6 +1,6 @@
 # SPEC 00 — Core Common (`core-common`)
 
-> **Status:** Draft
+> **Status:** Approved
 > **Depends on:** Ninguna
 > **Date:** 2026-12-20
 > **Objective:** Proveer las primitivas compartidas y puertos transversales del core (`Result<T, E>`, `ApiResponse<T>`, `Clock`, `IdGenerator` basado en UUIDv7, `HashService`, `Base64Codec`, `RandomProvider` y `QrCodeGenerator`) para reutilizarse en los módulos `01` al `08` sin duplicar adaptadores.

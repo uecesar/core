@@ -78,6 +78,8 @@ Todos los backends (Spring Boot, .NET, NestJS) deben envolver sus respuestas HTT
 
 | Elemento | Convención | Ejemplo |
 | :--- | :--- | :--- |
+| Identificadores primarios (IDs) | `UUID` único en todo el core (preferiblemente **UUIDv7** ordenable — RFC 9562) | `019485a2-7c3b-7e10-8a1b-4f9e2d1c3b5a` |
+| Primitivas compartidas | Centralizadas en `00-core-common` (`Clock`, `IdGenerator`, `HashService`, `QrCodeGenerator`, `Result`, `ApiResponse`) | `core-common` |
 | Tablas y columnas BD | `snake_case`, prefijo de módulo | `auth_usuarios`, `auth_refresh_tokens`, `created_at_utc` |
 | Claves foráneas e índices | `fk_<tabla>_<ref>` / `ix_<tabla>_<col>` | `fk_auth_refresh_tokens_usuario`, `ix_auth_usuarios_username` |
 | Permisos RBAC | `recurso:acción` en minúsculas | `users:read`, `shift:open`, `shift:force_close` |

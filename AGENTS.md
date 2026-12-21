@@ -47,6 +47,7 @@ core/
 │   ├── databases.md                 # SQL Server, PostgreSQL y SQLite
 │   └── secondary-stacks.md          # React / Next.js y .NET (C#)
 ├── specs/                           # Blueprints numerados secuencialmente
+│   ├── 00-core-common.md            # Primitivas compartidas (Result, ApiResponse, Clock, UUIDv7, Hash, QR)
 │   ├── 01-core-identity-auth.md     # RBAC, turnos, JWT/OAuth2, auditoría inmutable, Ley N.º 29733
 │   ├── 02-core-capture.md           # Extractor universal de identidad (MRZ TD1/TD3 + PDF417 + QR)
 │   ├── 03-core-offline-sync.md      # Patrón Outbox + Transporte Dual (LAN Mesh + Cloud API)
@@ -64,6 +65,7 @@ core/
 
 | ID | Módulo | Alcance Agnóstico | Notas de Adaptación / Plataforma |
 | :--- | :--- | :--- | :--- |
+| `00` | `core-common` | Primitivas compartidas: `Result<T, E>`, `ApiResponse<T>`, `Clock`, `IdGenerator` (UUIDv7), `HashService`, `Base64Codec`, `RandomProvider` y `QrCodeGenerator` offline. | Módulo base sin dependencias de negocio; reutilizado por `01`..`08` para evitar duplicación. |
 | `01` | `core-identity-auth` | Autenticación, RBAC granular, sesiones/turnos, bitácora inmutable (usuario, IP/dispositivo, payload antes/después) y consentimiento de datos personales (Ley N.º 29733). | Compatible con JWT/OAuth2 en nube y roles locales por dispositivo/turno en offline. |
 | `02` | `core-capture` | Lectura de documentos de identidad: MRZ (TD1/TD2/TD3) con validación de dígitos de control (*check digits*), código de barras PDF417 (DNI azul/amarillo) y QR. Salida única: `ScannedIdentity`. | En Android/iOS usa cámara en tiempo real + ML Kit/Vision; desacoplado de cualquier UI. |
 | `03` | `core-offline-sync` | Patrón Outbox + dos transportes intercambiables: `LocalMeshTransport` (red local LAN/Hotspot sin internet con WebSockets + mDNS/NSD y cálculo de `hostTimeOffsetMs`) y `RemoteApiTransport` (nube). | En Android requiere `MulticastLock` y servicio en primer plano para el nodo maestro (Ktor CIO embebido). |

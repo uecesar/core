@@ -8,7 +8,7 @@
 
 - **Tablas:** `snake_case`, en plural o con prefijo de módulo claro (ej. `auth_usuarios`, `auth_refresh_tokens`, `auth_roles`, `auth_audit_logs`, `outbox_events`).
 - **Columnas:** `snake_case` explícito (evitar abreviaturas crípticas).
-- **Claves primarias:** `id` (`UUID` en esquemas distribuidos/offline-first o `BIGINT` autoincremental en backends centralizados).
+- **Claves primarias:** `id` de tipo **`UUID` (preferiblemente UUIDv7 — RFC 9562, ordenable por tiempo)** en todo el core para garantizar generación offline sin colisiones y buen rendimiento en índices B-Tree. *(Solo en proyectos legados estrictamente centralizados sin modo offline se admite mantener `BIGINT` por compatibilidad hacia atrás).*
 - **Claves foráneas:** `fk_<tabla>_<tabla_referenciada>` (ej. `fk_auth_refresh_tokens_usuario`).
 - **Índices:** `ix_<tabla>_<columna(s)>` (ej. `ix_auth_usuarios_username`) y `ux_<tabla>_<columna(s)>` para únicos.
 - **Fechas:** Siempre almacenadas en **UTC** (`created_at_utc` / `fecha_creacion`, `updated_at_utc` / `fecha_modificacion`).
